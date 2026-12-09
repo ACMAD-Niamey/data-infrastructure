@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterator
 from typing import Any
+from urllib.parse import parse_qsl, urlsplit
 
 import requests
 from django.core.management.base import BaseCommand, CommandError
@@ -36,24 +37,38 @@ def iter_collection_ids(base: str) -> Iterator[str]:
         yield collection["id"]
 
 
+# Link relations the STAC API regenerates on every response. Anything else (``derived_from``,
+# ``via``, ``license``, ...) is metadata somebody supplied and must survive a rewrite.
+GENERATED_LINK_RELS = frozenset({"self", "root", "parent", "collection", "next", "prev", "previous", "items"})
+
+
 def iter_items(base: str, collection_id: str) -> Iterator[dict[str, Any]]:
-    """Every item of a collection, following ``next`` links page by page."""
-    url: str | None = f"{base}/collections/{collection_id}/items"
-    params: dict[str, Any] | None = {"limit": PAGE_SIZE}
-    while url:
+    """Every item of a collection, following ``next`` links page by page.
+
+    Every request goes to the configured items endpoint. The ``next`` href is built from the
+    API's public root (``/stac``), which the internal ``base`` may not serve, so only its
+    query string (the paging token) is taken from it, never its host or path."""
+    url = f"{base}/collections/{collection_id}/items"
+    params: dict[str, Any] = {"limit": PAGE_SIZE}
+    while True:
         response = requests.get(url, params=params, timeout=TIMEOUT)
         response.raise_for_status()
         page = response.json()
         yield from page.get("features", [])
-        # Only the first request takes ``params``; a ``next`` link already carries its own query.
-        params = None
-        url = next((link["href"] for link in page.get("links", []) if link.get("rel") == "next"), None)
+        next_href = next((link.get("href") for link in page.get("links", []) if link.get("rel") == "next"), None)
+        if not next_href:
+            return
+        query = dict(parse_qsl(urlsplit(next_href).query))
+        if not query:
+            return
+        params = query
 
 
 def put_item(base: str, collection_id: str, item: dict[str, Any]) -> None:
-    """Replace an item. ``links`` are dropped because the API regenerates them, and
-    the ones it served point at its public ``/stac`` root, not at ``base``."""
-    body = {**item, "links": []}
+    """Replace an item. Only the links the API regenerates are dropped (they point at its
+    public ``/stac`` root, not at ``base``); user-supplied links are kept."""
+    kept = [link for link in item.get("links", []) if link.get("rel") not in GENERATED_LINK_RELS]
+    body = {**item, "links": kept}
     response = requests.put(f"{base}/collections/{collection_id}/items/{item['id']}", json=body, timeout=TIMEOUT)
     response.raise_for_status()
 

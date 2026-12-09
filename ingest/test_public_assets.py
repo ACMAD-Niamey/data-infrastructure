@@ -153,3 +153,31 @@ class BackfillCommandTests(SimpleTestCase):
         with patch.dict("os.environ", {"MINIO_PUBLIC_BASE_URL": ""}):
             with self.assertRaises(CommandError):
                 call_command("backfill_https_assets", stdout=StringIO())
+
+
+class BackfillPagingAndLinksTests(SimpleTestCase):
+    def test_next_link_keeps_configured_endpoint_and_only_its_query(self):
+        from ingest.management.commands.backfill_https_assets import iter_items
+
+        pages = [
+            {"features": [{"id": "a"}], "links": [
+                {"rel": "next", "href": "https://public.example/stac/collections/c/items?token=next:c:a&limit=200"}]},
+            {"features": [{"id": "b"}], "links": []},
+        ]
+        responses = [MagicMock(json=MagicMock(return_value=p)) for p in pages]
+        with patch("ingest.management.commands.backfill_https_assets.requests.get", side_effect=responses) as get:
+            ids = [i["id"] for i in iter_items("http://stac:8080", "c")]
+        self.assertEqual(ids, ["a", "b"])
+        self.assertEqual(get.call_args_list[1].args[0], "http://stac:8080/collections/c/items")
+        self.assertEqual(get.call_args_list[1].kwargs["params"], {"token": "next:c:a", "limit": "200"})
+
+    def test_put_keeps_custom_links_and_drops_generated_ones(self):
+        from ingest.management.commands.backfill_https_assets import put_item
+
+        item = {"id": "i", "links": [
+            {"rel": "self", "href": "x"}, {"rel": "root", "href": "x"},
+            {"rel": "derived_from", "href": "https://src"}, {"rel": "via", "href": "https://v"}]}
+        with patch("ingest.management.commands.backfill_https_assets.requests.put") as put:
+            put_item("http://stac:8080", "c", item)
+        rels = [link["rel"] for link in put.call_args.kwargs["json"]["links"]]
+        self.assertEqual(rels, ["derived_from", "via"])
