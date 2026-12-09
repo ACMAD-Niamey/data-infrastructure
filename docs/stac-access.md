@@ -73,6 +73,28 @@ with rasterio.open(vsi_path) as src:
     band = src.read(1)
 ```
 
+## Plain `https` address (`data_https`)
+
+The `data` asset stays an `s3://` URI: notebooks, TiTiler previews, the delete API and the
+MCP tools all rely on that form. For clients that have no MinIO configuration (a generic
+STAC reader, GeoRiva's harvester, a browser), each item can also carry a second asset with
+the same object at its public address:
+
+```json
+"assets": {
+  "data":       { "href": "s3://geodata/trees/2025/12/file.tif", "roles": ["data"] },
+  "data_https": { "href": "https://minio.acmad.org/geodata/trees/2025/12/file.tif", "roles": ["alternate"] }
+}
+```
+
+- Nothing that reads `assets.data` changes.
+- It is only added when `MINIO_PUBLIC_BASE_URL` is set (e.g. `https://minio.acmad.org`), and
+  only for items whose `data` asset is `s3://`.
+- New items get it when they are ingested. Items ingested earlier get it from
+  `python manage.py backfill_https_assets` (a dry run unless `--apply` is passed; use
+  `--collection <id>` to do one at a time).
+- Like the `s3://` form it needs the bucket to be publicly readable (see below).
+
 ## Public buckets (current default)
 
 The `geodata` bucket — where all ingested rasters live — has a public anonymous-read policy,
