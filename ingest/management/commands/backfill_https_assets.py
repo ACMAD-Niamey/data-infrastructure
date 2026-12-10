@@ -43,26 +43,48 @@ def iter_collection_ids(base: str) -> Iterator[str]:
 GENERATED_LINK_RELS = frozenset({"self", "root", "parent", "collection", "next", "prev", "previous", "items"})
 
 
+def _next_query(page: dict[str, Any]) -> dict[str, str] | None:
+    """The query string (paging token) of a page's ``next`` link, or None."""
+    href = next((link.get("href") for link in page.get("links", []) if link.get("rel") == "next"), None)
+    return dict(parse_qsl(urlsplit(href).query)) or None if href else None
+
+
 def iter_items(base: str, collection_id: str) -> Iterator[dict[str, Any]]:
-    """Every item of a collection, following ``next`` links page by page.
+    """Every item of a collection, once each.
 
     Every request goes to the configured items endpoint. The ``next`` href is built from the
     API's public root (``/stac``), which the internal ``base`` may not serve, so only its
-    query string (the paging token) is taken from it, never its host or path."""
+    query string (the paging token) is taken from it, never its host or path.
+
+    The token is not always trustworthy: on some collections the API answers it with the very
+    same page again, which would loop forever. A page that brings no unseen item therefore
+    ends token paging, and the walk continues by date instead (``datetime=../<oldest seen>``,
+    newest first), which does advance. A request that still brings nothing new ends the walk."""
     url = f"{base}/collections/{collection_id}/items"
     params: dict[str, Any] = {"limit": PAGE_SIZE}
+    seen: set[str] = set()
+    use_token = True
     while True:
         response = requests.get(url, params=params, timeout=TIMEOUT)
         response.raise_for_status()
         page = response.json()
-        yield from page.get("features", [])
-        next_href = next((link.get("href") for link in page.get("links", []) if link.get("rel") == "next"), None)
-        if not next_href:
+        features = page.get("features", [])
+        fresh = [item for item in features if item.get("id") not in seen]
+        seen.update(item["id"] for item in fresh if "id" in item)
+        yield from fresh
+
+        token = _next_query(page) if use_token else None
+        if token and fresh:
+            params = token
+            continue
+        if not fresh and use_token and features:
+            logger.warning("%s: paging token did not advance; continuing by date", collection_id)
+        use_token = False
+        datetimes = [i["properties"]["datetime"] for i in features if (i.get("properties") or {}).get("datetime")]
+        if not datetimes or (not fresh and len(seen) > 0 and params.get("datetime") == f"../{min(datetimes)}"):
             return
-        query = dict(parse_qsl(urlsplit(next_href).query))
-        if not query:
-            return
-        params = query
+        # ``../X`` is inclusive, so the oldest item is seen again; the ``seen`` set drops it.
+        params = {"limit": PAGE_SIZE, "datetime": f"../{min(datetimes)}"}
 
 
 def put_item(base: str, collection_id: str, item: dict[str, Any]) -> None:
