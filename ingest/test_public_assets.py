@@ -187,3 +187,22 @@ class BackfillPagingAndLinksTests(SimpleTestCase):
             put_item("http://stac:8080", "c", item)
         rels = [link["rel"] for link in put.call_args.kwargs["json"]["links"]]
         self.assertEqual(rels, ["derived_from", "via"])
+
+    def test_stalled_token_falls_back_to_date_windows_and_ends(self):
+        from ingest.management.commands.backfill_https_assets import iter_items
+
+        def feat(i, day):
+            return {"id": i, "properties": {"datetime": f"2026-01-{day:02d}T00:00:00Z"}}
+
+        nxt = {"rel": "next", "href": "https://pub/stac/collections/c/items?token=same"}
+        pages = [
+            {"features": [feat("c", 3), feat("b", 2)], "links": [nxt]},   # first page
+            {"features": [feat("c", 3), feat("b", 2)], "links": [nxt]},   # token replays it
+            {"features": [feat("b", 2), feat("a", 1)], "links": [nxt]},   # date window ../2026-01-02
+            {"features": [feat("a", 1)], "links": [nxt]},                 # window ../2026-01-01: nothing new
+        ]
+        responses = [MagicMock(json=MagicMock(return_value=p)) for p in pages]
+        with patch("ingest.management.commands.backfill_https_assets.requests.get", side_effect=responses) as get:
+            ids = [i["id"] for i in iter_items("http://stac:8080", "c")]
+        self.assertEqual(ids, ["c", "b", "a"])
+        self.assertEqual(get.call_args_list[2].kwargs["params"]["datetime"], "../2026-01-02T00:00:00Z")
