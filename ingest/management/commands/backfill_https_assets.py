@@ -3,6 +3,7 @@
     manage.py backfill_https_assets                       # dry run, every collection
     manage.py backfill_https_assets --collection NAME     # dry run, one collection
     manage.py backfill_https_assets --apply               # write the changes
+    manage.py backfill_https_assets --apply --quiet       # same, summary line only
 
 Read-only unless ``--apply`` is given: the default prints what WOULD change, so an
 operator can check the new hrefs against the live bucket before touching pgSTAC.
@@ -79,6 +80,7 @@ class Command(BaseCommand):
     def add_arguments(self, parser) -> None:
         parser.add_argument("--collection", help="Only this collection id (default: all).")
         parser.add_argument("--apply", action="store_true", help="Write the changes. Without it, only report.")
+        parser.add_argument("--quiet", action="store_true", help="Skip the per-item lines; print only the summary.")
 
     def handle(self, *args, **options) -> None:
         if not public_base_url():
@@ -96,7 +98,8 @@ class Command(BaseCommand):
                     skipped += 1
                     continue
                 href = updated["assets"][ALIAS_ASSET_KEY]["href"]
-                self.stdout.write(f"{'PUT' if apply else 'would add'} {collection_id}/{item['id']} -> {href}")
+                if not options["quiet"]:
+                    self.stdout.write(f"{'PUT' if apply else 'would add'} {collection_id}/{item['id']} -> {href}")
                 if not apply:
                     changed += 1
                     continue

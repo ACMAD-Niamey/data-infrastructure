@@ -149,6 +149,12 @@ class BackfillCommandTests(SimpleTestCase):
         self.assertIn(ALIAS_ASSET_KEY, put.call_args.args[2]["assets"])
         self.assertIn("updated 1, skipped 1, failed 0", out)
 
+    def test_quiet_applies_but_prints_only_the_summary(self):
+        out, put = self._run("--apply", "--quiet")
+        self.assertEqual(put.call_count, 1)
+        self.assertNotIn("PUT", out)
+        self.assertIn("updated 1, skipped 1, failed 0", out)
+
     def test_refuses_without_public_base_url(self):
         with patch.dict("os.environ", {"MINIO_PUBLIC_BASE_URL": ""}):
             with self.assertRaises(CommandError):
