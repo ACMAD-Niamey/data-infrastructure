@@ -8,6 +8,7 @@ from typing import Optional
 
 from .cog import ensure_raster_is_cog, is_tiff_key
 from .models import DeletionRun, IngestionRun
+from .public_assets import add_https_alias
 from .stac_ops import (
     data_asset_href,
     delete_minio_object,
@@ -249,6 +250,11 @@ def process_ingestion_run(run_id: int):
 
         # build and post item
         item = build_item(run.dataset_id, payload)
+        # Add the public https alias beside the s3:// data asset (no-op unless
+        # MINIO_PUBLIC_BASE_URL is set). Done here, after build_item, so every
+        # ingestion path (API, uploads, THREDDS) gets it from one place and the
+        # stored payload stays exactly what the caller sent.
+        item = add_https_alias(item)
         post_item(item)
 
 
