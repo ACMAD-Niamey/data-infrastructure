@@ -240,7 +240,12 @@ services:
       POSTGRES_HOST_WRITER: pgstac
       pgport: 5432
       ENABLE_TRANSACTIONS_EXTENSIONS: "true"
-      ENABLED_EXTENSIONS: "transactions,bulk_transactions"
+      # stac-fastapi-pgstac 6.x only reads the paging `token` (and sortby/fields/query/filter) when
+      # its extension is enabled. Listing just the transactions extensions here made every `next`
+      # link return page 1 again, so clients (GeoRiva, backfill) looped forever. Transactions are
+      # switched on by ENABLE_TRANSACTIONS_EXTENSIONS above, not by this list. `collection_search`
+      # is left out on purpose: it paginates /collections at 10 by default.
+      ENABLED_EXTENSIONS: "query,sort,fields,filter,pagination"
       APP_HOST: "0.0.0.0"
       APP_PORT: "8080"
       # nginx proxies /stac/ -> stac_api:8080/ (prefix stripped), so the app
